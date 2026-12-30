@@ -219,9 +219,42 @@ def _normalize_tenglish(text: str) -> str:
     return s
 
 
+def classify_input(text: str) -> str:
+    """Classify user input for UI badge: 'WEB', 'CMD', or 'CHAT'."""
+    raw = text.strip()
+    if not raw:
+        return "CMD"
+    low = raw.lower()
+    if re.match(r"^(?:google|yt|youtube|wiki|wikipedia|gh|github|look\s+up|search\s+(?:youtube|yt|wikipedia|wiki|github|gh|google|web))\b", low):
+        return "WEB"
+    if re.match(r"^(?:chat|ask)\s+", low):
+        return "CHAT"
+    if _match_trained_example(_apply_voice_corrections(raw)):
+        return "CMD"
+    intent = _fallback_intent(raw)
+    action = intent.get("action", "chat")
+    if action == "open_website":
+        return "WEB"
+    if action == "chat":
+        return "CHAT"
+    return "CMD"
+
+
 def _fallback_intent(text: str) -> Dict[str, Any]:
     raw = _normalize_tenglish(text)
     low = raw.lower()
+
+    # Explicit web search prefixes (yt, wiki, gh, google, look up)
+    m = re.match(r"^(?:search\s+)?(youtube|yt|wikipedia|wiki|github|gh|google|web)\s+(?:for\s+)?(.+)$", raw, re.I)
+    if m and not re.match(r"^(?:youtube|yt|wikipedia|wiki|github|gh|google|web)\s+open\b", low):
+        site_key = m.group(1).lower()
+        query = m.group(2).strip()
+        if query:
+            return {"action": "open_website", "args": {"site": site_key, "query": query}, "reply": f"Searching {site_key}."}
+
+    m = re.match(r"^look\s+up\s+(.+)$", raw, re.I)
+    if m:
+        return {"action": "open_website", "args": {"site": "google", "query": m.group(1).strip()}, "reply": "Searching Google."}
 
     # Read screen text via Windows OCR
     if any(k in low for k in ("what is on screen", "what's on screen", "what is on my screen", "what's on my screen", "read screen", "read my screen", "check what is on screen", "check my screen")):

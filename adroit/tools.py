@@ -100,8 +100,12 @@ def open_website(site_or_url: str, search_query: str = "") -> Tuple[bool, str]:
     target = site_or_url.strip().lower()
     if search_query.strip():
         q = urllib.parse.quote_plus(search_query.strip())
-        if "youtube" in target:
+        if "youtube" in target or target == "yt":
             url = f"https://www.youtube.com/results?search_query={q}"
+        elif "wikipedia" in target or target == "wiki":
+            url = f"https://en.wikipedia.org/wiki/Special:Search?search={q}"
+        elif "github" in target or target == "gh":
+            url = f"https://github.com/search?q={q}"
         else:
             url = f"https://www.google.com/search?q={q}"
         _open_url_in_chrome(url)

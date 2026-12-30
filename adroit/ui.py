@@ -9,7 +9,7 @@ from tkinter import messagebox, ttk
 from typing import Any, Dict
 
 from adroit import database as db
-from adroit.agent import check_ollama, process_command
+from adroit.agent import check_ollama, classify_input, process_command
 from adroit.bubble import VoiceBubble
 from adroit.config import load_config, save_config
 from adroit.scheduler import TaskScheduler
@@ -247,6 +247,17 @@ class AdroitApp:
         bar = tk.Frame(wrap, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         bar.pack(fill="x")
 
+        self.mode_badge = tk.Label(
+            bar,
+            text="CMD",
+            bg=CARD_HOVER,
+            fg=MUTED,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=3,
+        )
+        self.mode_badge.pack(side="left", padx=(10, 0))
+
         self.cmd_entry = tk.Entry(
             bar,
             textvariable=self.cmd_var,
@@ -256,24 +267,40 @@ class AdroitApp:
             relief="flat",
             font=("Segoe UI", 11),
         )
-        self.cmd_entry.pack(side="left", fill="x", expand=True, padx=14, pady=12)
+        self.cmd_entry.pack(side="left", fill="x", expand=True, padx=10, pady=12)
         self.cmd_var.set(self._cmd_placeholder)
         self._placeholder_active = True
+
+        def _update_badge(_e: Any = None) -> None:
+            if self._placeholder_active:
+                self.mode_badge.config(text="CMD", fg=MUTED, bg=CARD_HOVER)
+                return
+            kind = classify_input(self.cmd_var.get())
+            colors = {
+                "CMD": (FG, CARD_HOVER),
+                "WEB": ("#38BDF8", "#0C2D3D"),
+                "CHAT": (GREEN, "#112E1D"),
+            }
+            fg_c, bg_c = colors.get(kind, (MUTED, CARD_HOVER))
+            self.mode_badge.config(text=kind, fg=fg_c, bg=bg_c)
 
         def _on_focus_in(_e: Any) -> None:
             if self._placeholder_active:
                 self.cmd_var.set("")
                 self.cmd_entry.config(fg=FG)
                 self._placeholder_active = False
+            _update_badge()
 
         def _on_focus_out(_e: Any) -> None:
             if not self.cmd_var.get().strip():
                 self.cmd_var.set(self._cmd_placeholder)
                 self.cmd_entry.config(fg=MUTED)
                 self._placeholder_active = True
+            _update_badge()
 
         self.cmd_entry.bind("<FocusIn>", _on_focus_in)
         self.cmd_entry.bind("<FocusOut>", _on_focus_out)
+        self.cmd_entry.bind("<KeyRelease>", _update_badge)
         self.cmd_entry.bind("<Return>", lambda e: self.run_command())
 
         tk.Button(
