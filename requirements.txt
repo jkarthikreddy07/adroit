@@ -1,0 +1,8 @@
+# ADROIT runs out of the box with Python's standard library (Tkinter + SQLite).
+# Install these optional packages to enable local microphone STT & wake word:
+# SpeechRecognition>=3.10
+# faster-whisper>=1.0
+# openwakeword>=0.6
+# keyboard>=0.13
+# pillow>=10.0
+# duckduckgo-search>=6.0
