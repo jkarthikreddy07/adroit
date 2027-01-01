@@ -6,6 +6,7 @@ import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
 from adroit import database as db
+from adroit import docs
 from adroit import learner
 from adroit import tools
 from adroit.config import load_config
@@ -256,6 +257,16 @@ def _fallback_intent(text: str) -> Dict[str, Any]:
     if m:
         return {"action": "open_website", "args": {"site": "google", "query": m.group(1).strip()}, "reply": "Searching Google."}
 
+    # Summarize a file via Local Notebook
+    m = re.match(r"^(?:summarize|summarise|summary\s+of)\s+(?:the\s+|my\s+)?(?:file\s+|document\s+|pdf\s+)?(.+)$", raw, re.I)
+    if m:
+        return {"action": "summarize_file", "args": {"query": m.group(1).strip().rstrip(".")}, "reply": "Summarizing document..."}
+
+    # Ask a question against indexed Local Notebook documents
+    m = re.match(r"^(?:ask\s+(?:my\s+|the\s+)?(?:doc|document|notebook|pdf)\s+(?:about\s+)?|from\s+(?:my\s+|the\s+)?(?:doc|document|notebook|pdf)\s+)(.+)$", raw, re.I)
+    if m:
+        return {"action": "ask_document", "args": {"question": m.group(1).strip()}, "reply": "Checking your documents..."}
+
     # Read screen text via Windows OCR
     if any(k in low for k in ("what is on screen", "what's on screen", "what is on my screen", "what's on my screen", "read screen", "read my screen", "check what is on screen", "check my screen")):
         return {"action": "read_screen", "args": {}, "reply": "Reading text on your screen."}
@@ -501,6 +512,23 @@ def process_command(user_text: str) -> Dict[str, Any]:
             ok, reply = False, "Timers are disabled in Permissions."
         else:
             ok, reply = tools.set_timer(int(args.get("seconds", 60)), args.get("label", "Timer"))
+    elif action == "summarize_file":
+        if not perms.get("allow_file_search", True):
+            ok, reply = False, "File access is disabled in Permissions."
+        else:
+            q = str(args.get("query", "")).strip()
+            ok_s, msg_s, matches = tools.search_files(q, cfg.get("indexed_folders", []), open_top=False)
+            if not ok_s or not matches:
+                ok, reply = False, msg_s
+            else:
+                try:
+                    doc = docs.summarize_document(str(matches[0]))
+                    ok = True
+                    reply = f"Summary of {doc['file_name']}:\n{doc['summary']}"
+                except Exception as e:
+                    ok, reply = False, f"Could not summarize {matches[0].name}: {e}"
+    elif action == "ask_document":
+        ok, reply = docs.ask_document(str(args.get("question", "")))
     elif action == "read_screen":
         if not perms.get("allow_screenshots", True):
             ok, reply = False, "Screen reading is disabled in Permissions."

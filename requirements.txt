@@ -6,3 +6,4 @@
 # keyboard>=0.13
 # pillow>=10.0
 # duckduckgo-search>=6.0
+# markitdown[pdf,docx,pptx,xlsx]>=0.1

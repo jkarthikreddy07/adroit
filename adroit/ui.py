@@ -5,10 +5,11 @@ import threading
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 from typing import Any, Dict
 
 from adroit import database as db
+from adroit import docs
 from adroit.agent import check_ollama, classify_input, process_command
 from adroit.bubble import VoiceBubble
 from adroit.config import load_config, save_config
@@ -345,6 +346,7 @@ class AdroitApp:
             ("tasks", "Tasks"),
             ("history", "History"),
             ("screenshots", "Screenshots"),
+            ("notebook", "Notebook"),
             ("train", "Train"),
         ]:
             btn = tk.Button(
@@ -488,6 +490,8 @@ class AdroitApp:
                 return
             for r in rows:
                 self._render_screenshot_card(r)
+        elif self.active_tab == "notebook":
+            self._render_notebook_view()
         elif self.active_tab == "train":
             self._render_train_view()
 
@@ -576,6 +580,230 @@ class AdroitApp:
         tk.Label(
             body, text=r["created_at"].replace("T", " "), bg=CARD, fg="#71717A", font=("Segoe UI", 8)
         ).pack(anchor="w", pady=(2, 0))
+
+    def _render_notebook_view(self) -> None:
+        selected_doc_id = getattr(self, "_active_doc_id", None)
+        all_docs = db.list_doc_files()
+        active_doc = None
+        if selected_doc_id is not None:
+            active_doc = next((d for d in all_docs if d["id"] == selected_doc_id), None)
+        if active_doc is None and all_docs:
+            active_doc = all_docs[0]
+            self._active_doc_id = active_doc["id"]
+
+        # Header + Upload button
+        intro = tk.Frame(self.list_frame, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        intro.pack(fill="x", pady=(4, 10))
+        top_row = tk.Frame(intro, bg=CARD)
+        top_row.pack(fill="x", padx=14, pady=(10, 4))
+        tk.Label(
+            top_row, text="LOCAL NOTEBOOK", bg=CARD, fg=ACCENT, font=("Segoe UI", 8, "bold")
+        ).pack(side="left")
+
+        nb_status_var = tk.StringVar(value=getattr(self, "_nb_status", "Ready — upload a PDF, DOCX, PPTX, XLSX, TXT, or MD file."))
+
+        def _upload_and_summarize() -> None:
+            path = filedialog.askopenfilename(
+                parent=self.root,
+                title="Select a document to summarize",
+                filetypes=[
+                    ("Documents", "*.pdf *.docx *.pptx *.xlsx *.txt *.md *.csv *.json *.html"),
+                    ("All files", "*.*"),
+                ],
+            )
+            if not path:
+                return
+            self._nb_status = f"Processing {Path(path).name}..."
+            nb_status_var.set(self._nb_status)
+
+            def _status_cb(msg: str) -> None:
+                self._nb_status = msg
+                self.root.after(0, lambda m=msg: (nb_status_var.set(m), self.status_var.set(m)))
+
+            def _worker() -> None:
+                try:
+                    doc = docs.summarize_document(path, on_status=_status_cb)
+                    self._active_doc_id = doc["id"]
+                    self._nb_status = f"Ready: {doc['file_name']} ({doc['chunk_count']} chunk(s))"
+                    self.root.after(0, self.refresh_view)
+                except Exception as e:
+                    err = f"Error: {e}"
+                    self._nb_status = err
+                    self.root.after(0, lambda m=err: (nb_status_var.set(m), self.status_var.set(m)))
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        tk.Button(
+            top_row,
+            text="+ Upload File",
+            command=_upload_and_summarize,
+            bg=ACCENT,
+            fg="#FFFFFF",
+            activebackground="#C62828",
+            relief="flat",
+            bd=0,
+            padx=12,
+            pady=5,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        ).pack(side="right")
+
+        tk.Label(
+            intro,
+            textvariable=nb_status_var,
+            bg=CARD,
+            fg=MUTED,
+            font=("Segoe UI", 9),
+            wraplength=760,
+            justify="left",
+        ).pack(anchor="w", padx=14, pady=(0, 10))
+
+        # Summary card
+        if active_doc:
+            scard = tk.Frame(self.list_frame, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+            scard.pack(fill="x", pady=(0, 10))
+            shead = tk.Frame(scard, bg=CARD)
+            shead.pack(fill="x", padx=14, pady=(10, 4))
+            tk.Label(
+                shead,
+                text=f"SUMMARY  •  {active_doc['file_name']}",
+                bg=CARD,
+                fg=FG,
+                font=("Segoe UI", 10, "bold"),
+            ).pack(side="left")
+
+            def _save_summary() -> None:
+                text = (active_doc.get("summary") or "").strip()
+                if text:
+                    db.add_memory(f"[{active_doc['file_name']}]\n{text}", tag="summary")
+                    self.status_var.set(f"Saved summary of {active_doc['file_name']} to Essential Space.")
+                    self._notify("Saved", f"Summary saved to Essential Space.")
+
+            tk.Button(
+                shead,
+                text="Save to Essential Space",
+                command=_save_summary,
+                bg=CARD_HOVER,
+                fg=FG,
+                relief="flat",
+                bd=0,
+                padx=10,
+                pady=4,
+                font=("Segoe UI", 8, "bold"),
+                cursor="hand2",
+            ).pack(side="right")
+
+            tk.Label(
+                scard,
+                text=active_doc.get("summary") or "No summary yet.",
+                bg=CARD,
+                fg=FG,
+                font=("Segoe UI", 9),
+                wraplength=780,
+                justify="left",
+                anchor="w",
+            ).pack(fill="x", padx=14, pady=(4, 12))
+
+        # Q&A Box
+        qa_card = tk.Frame(self.list_frame, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        qa_card.pack(fill="x", pady=(0, 10))
+        tk.Label(
+            qa_card, text="ASK YOUR DOCUMENTS (OFFLINE FTS5 + OLLAMA)", bg=CARD, fg=MUTED, font=("Segoe UI", 8, "bold")
+        ).pack(anchor="w", padx=14, pady=(10, 4))
+        qa_row = tk.Frame(qa_card, bg=CARD)
+        qa_row.pack(fill="x", padx=14, pady=(0, 8))
+
+        q_var = tk.StringVar()
+        ans_var = tk.StringVar(value=getattr(self, "_nb_last_answer", ""))
+        q_entry = tk.Entry(
+            qa_row, textvariable=q_var, bg=BG, fg=FG, insertbackground=FG, relief="flat", font=("Segoe UI", 10)
+        )
+        q_entry.pack(side="left", fill="x", expand=True, padx=(0, 8), ipady=5)
+
+        def _ask_now() -> None:
+            q = q_var.get().strip()
+            if not q:
+                return
+            ans_var.set("Searching indexed passages...")
+            target_id = active_doc["id"] if active_doc else None
+
+            def _worker() -> None:
+                _ok, ans = docs.ask_document(q, doc_id=target_id)
+                self._nb_last_answer = ans
+                self.root.after(0, lambda a=ans: ans_var.set(a))
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        q_entry.bind("<Return>", lambda _e: _ask_now())
+        tk.Button(
+            qa_row,
+            text="Ask",
+            command=_ask_now,
+            bg=CARD_HOVER,
+            fg=FG,
+            relief="flat",
+            bd=0,
+            padx=14,
+            pady=6,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        ).pack(side="right")
+
+        tk.Label(
+            qa_card,
+            textvariable=ans_var,
+            bg=CARD,
+            fg=FG,
+            font=("Segoe UI", 9),
+            wraplength=780,
+            justify="left",
+            anchor="w",
+        ).pack(fill="x", padx=14, pady=(0, 10))
+
+        # Indexed Documents List
+        tk.Label(
+            self.list_frame,
+            text=f"INDEXED DOCUMENTS ({len(all_docs)})",
+            bg=BG,
+            fg=MUTED,
+            font=("Segoe UI", 8, "bold"),
+        ).pack(anchor="w", pady=(2, 4))
+        for d in all_docs:
+            row = tk.Frame(self.list_frame, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+            row.pack(fill="x", pady=3)
+            is_sel = active_doc and d["id"] == active_doc["id"]
+            tk.Label(
+                row,
+                text=f"{'● ' if is_sel else ''}{d['file_name']}  ({d['chunk_count']} chunks)",
+                bg=CARD,
+                fg=ACCENT if is_sel else FG,
+                font=("Segoe UI", 9, "bold" if is_sel else "normal"),
+                anchor="w",
+            ).pack(side="left", padx=14, pady=8, fill="x", expand=True)
+            tk.Button(
+                row,
+                text="Delete",
+                command=lambda i=d["id"]: (db.delete_doc_file(i), self.refresh_view()),
+                bg=CARD_HOVER,
+                fg=MUTED,
+                relief="flat",
+                bd=0,
+                padx=10,
+                pady=4,
+                cursor="hand2",
+            ).pack(side="right", padx=(0, 12))
+            tk.Button(
+                row,
+                text="View",
+                command=lambda i=d["id"]: (setattr(self, "_active_doc_id", i), self.refresh_view()),
+                bg=CARD_HOVER,
+                fg=FG,
+                relief="flat",
+                bd=0,
+                padx=10,
+                pady=4,
+                cursor="hand2",
+            ).pack(side="right", padx=(0, 6))
 
     def _render_train_view(self) -> None:
         # Header intro
